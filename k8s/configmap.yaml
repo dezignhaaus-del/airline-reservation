@@ -1,0 +1,26 @@
+# =============================================================================
+# CONFIGMAP — non-sensitive configuration
+# =============================================================================
+# A ConfigMap stores plain-text config that pods read as environment variables
+# or mounted files. Use it for things that change between environments but
+# aren't secret (URLs, feature flags, log levels).
+#
+# Rule of thumb:
+#   Not secret   → ConfigMap
+#   Secret       → Secret  (see secret.yaml)
+#
+# Spring Boot maps environment variables to properties automatically:
+#   SPRING_PROFILES_ACTIVE  →  spring.profiles.active
+#   SERVER_PORT             →  server.port
+# =============================================================================
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: airline-config
+  namespace: airline
+data:
+  # Key: value pairs — all plain text, all visible in kubectl describe
+  SPRING_PROFILES_ACTIVE: "kubernetes"
+  SERVER_PORT: "8080"
+  JAVA_OPTS: "-Xms128m -Xmx256m"   # keep memory bounded in a container

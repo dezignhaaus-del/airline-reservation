@@ -1,0 +1,22 @@
+# =============================================================================
+# HANDLERS — tasks that run only when notified
+# =============================================================================
+# A handler is like a task but it only runs if something "notified" it.
+# Multiple tasks can notify the same handler — it still only runs ONCE,
+# at the END of the play. This prevents redundant restarts.
+#
+# Example: if 3 tasks all notify "Restart Docker", Docker restarts once,
+# not three times.
+# =============================================================================
+
+---
+- name: Restart Docker
+  ansible.builtin.systemd:
+    name: docker
+    state: restarted
+  become: true
+
+# Resetting the SSH connection picks up the new group membership for ec2-user.
+# Without this, "docker ps" would still say "permission denied" in the same run.
+- name: Reset SSH connection
+  ansible.builtin.meta: reset_connection

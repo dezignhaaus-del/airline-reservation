@@ -1,0 +1,46 @@
+# =============================================================================
+# SERVICE — stable network endpoint for the Deployment's pods
+# =============================================================================
+# Pods are temporary — they come and go as the Deployment scales or updates.
+# Each new pod gets a new IP. A Service gives you ONE stable IP and DNS name
+# that automatically routes to whichever pods are currently healthy.
+#
+# Three common Service types:
+#   ClusterIP    → only reachable inside the cluster (default, most secure)
+#   NodePort     → opens a port on every node, reachable from outside (for dev/testing)
+#   LoadBalancer → provisions a cloud load balancer (AWS ALB/NLB), public internet access
+#
+# For this app:
+#   ClusterIP + Ingress = the production pattern (Ingress handles public traffic)
+#   NodePort            = good for local testing with minikube
+#
+# Apply:  kubectl apply -f service.yaml -n airline
+# Test:   kubectl port-forward svc/airline-api 8080:80 -n airline
+#         → curl http://localhost:8080/api/flights
+# =============================================================================
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: airline-api
+  namespace: airline
+  labels:
+    app: airline-api
+spec:
+  # The selector is how the Service finds pods to route traffic to.
+  # Any pod with label "app: airline-api" receives traffic from this Service.
+  # This is why Deployment and Service don't reference each other directly —
+  # they're loosely coupled through labels.
+  selector:
+    app: airline-api
+
+  type: ClusterIP   # internal only; Ingress (below) handles external traffic
+
+  ports:
+    - name: http
+      port: 80           # the port THIS service listens on inside the cluster
+      targetPort: 8080   # the port on the POD to forward traffic to (matches containerPort)
+      protocol: TCP
+      # After applying, other pods reach this service at:
+      #   http://airline-api.airline.svc.cluster.local:80/api/flights
+      #   or simply http://airline-api/api/flights (within the same namespace)

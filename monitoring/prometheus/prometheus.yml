@@ -1,0 +1,77 @@
+# =============================================================================
+# PROMETHEUS CONFIGURATION
+# =============================================================================
+# Prometheus is a pull-based metrics system.
+# It does NOT wait for apps to send data — it reaches out and scrapes HTTP
+# endpoints (usually /actuator/prometheus) on a schedule.
+#
+# Flow:
+#   Spring Boot app  ←── Prometheus scrapes every 15s ──→  stores in TSDB
+#                                                           (time-series database)
+#
+# Prometheus data model: every metric is a time-series identified by:
+#   metric name  +  a set of labels (key=value pairs)
+#
+# Example:
+#   http_server_requests_seconds_count{method="POST", uri="/api/bookings", status="201"} 42
+#   │── metric name ──────────────────│── labels ──────────────────────────────│ value
+# =============================================================================
+
+# How long Prometheus keeps data. After this, old data is deleted.
+global:
+  scrape_interval:     15s   # scrape every target every 15 seconds
+  evaluation_interval: 15s   # evaluate alert rules every 15 seconds
+  scrape_timeout:      10s   # give up on a scrape after 10 seconds
+
+  # These labels are added to EVERY metric scraped by this Prometheus instance.
+  # Useful when you federate multiple Prometheus instances (one per cluster).
+  external_labels:
+    environment: "local"
+    project: "airline-reservation"
+
+# ── ALERT RULES ───────────────────────────────────────────────────────────────
+# Prometheus evaluates these rule files on the evaluation_interval.
+# When a rule fires, Prometheus sends the alert to Alertmanager.
+rule_files:
+  - "alerts.yml"
+
+# ── SCRAPE TARGETS ────────────────────────────────────────────────────────────
+# Each "job" is a group of targets that Prometheus scrapes.
+# "targets" is a list of host:port addresses.
+scrape_configs:
+
+  # ── Job 1: Prometheus scraping itself ────────────────────────────────────
+  # Prometheus exposes its own metrics — useful for monitoring the monitor.
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # ── Job 2: The Spring Boot API ───────────────────────────────────────────
+  # Spring Boot Actuator exposes a /actuator/prometheus endpoint when you add:
+  #   - spring-boot-starter-actuator
+  #   - micrometer-registry-prometheus
+  # (See MONITORING_NOTES.md → "Spring Boot Setup" for the pom.xml snippets)
+  - job_name: "airline-api"
+    metrics_path: "/actuator/prometheus"   # non-default path (default is /metrics)
+    scrape_interval: 10s                   # override global — scrape the API more often
+    static_configs:
+      - targets: ["airline-api:8080"]      # "airline-api" resolves via Docker Compose DNS
+        labels:
+          service: "airline-api"           # extra label on every metric from this target
+          team: "backend"
+
+    # In Kubernetes, use kubernetes_sd_configs instead of static_configs.
+    # Prometheus auto-discovers pods annotated with:
+    #   prometheus.io/scrape: "true"
+    #   prometheus.io/path: "/actuator/prometheus"
+    #   prometheus.io/port: "8080"
+
+  # ── Job 3: Node Exporter (host machine metrics) ───────────────────────────
+  # Node Exporter is a separate process that exposes CPU, memory, disk, network
+  # metrics about the HOST machine (not the app itself).
+  # Run it as a service or via Docker — see docker-compose.yml.
+  - job_name: "node-exporter"
+    static_configs:
+      - targets: ["node-exporter:9100"]
+        labels:
+          service: "node-exporter"

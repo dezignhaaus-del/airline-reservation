@@ -1,0 +1,38 @@
+# =============================================================================
+# JINJA2 TEMPLATE — rendered on the SERVER by Ansible
+# =============================================================================
+# Ansible's "template" module renders this file using the variables defined
+# in group_vars/all.yml and roles/airline-api/vars/main.yml, then copies
+# the rendered result to the server.
+#
+# Jinja2 syntax:
+#   {{ variable }}          → insert variable value
+#   {% if condition %}      → conditional block
+#   {% for item in list %}  → loop
+# =============================================================================
+
+# This file is managed by Ansible. Manual edits will be overwritten.
+# Generated from: ansible/roles/airline-api/templates/docker-compose.j2
+
+services:
+  {{ app_name }}:
+    image: {{ docker_image }}
+    container_name: {{ app_container_name }}
+    restart: unless-stopped
+    ports:
+      - "{{ app_port }}:{{ app_port }}"
+    environment:
+      SPRING_PROFILES_ACTIVE: production
+      JAVA_OPTS: "{{ java_opts }}"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider",
+             "http://localhost:{{ app_port }}/api/flights"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

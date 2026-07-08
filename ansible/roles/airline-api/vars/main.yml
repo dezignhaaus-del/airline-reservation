@@ -1,0 +1,14 @@
+# =============================================================================
+# ROLE VARS — scoped to the airline-api role
+# =============================================================================
+# These override group_vars but are overridden by extra vars (-e flag).
+# Use role vars for values that only make sense in the context of this role.
+# =============================================================================
+
+---
+# Full image URI built from group_vars/all.yml variables.
+# Jinja2 template syntax: {{ variable_name }}
+docker_image: "{{ ecr_registry }}/{{ ecr_repository }}:{{ image_tag }}"
+
+# Where on the server to store the docker-compose file for the app.
+app_dir: /opt/airline-reservation

@@ -1,0 +1,7 @@
+---
+# Triggered by "notify: Restart airline-api" when the compose file changes.
+- name: Restart airline-api
+  community.docker.docker_compose_v2:
+    project_src: "{{ app_dir }}"
+    state: present
+    recreate: always   # force container recreation even if image tag didn't change

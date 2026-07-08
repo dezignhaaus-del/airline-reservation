@@ -1,0 +1,22 @@
+# =============================================================================
+# GRAFANA DATA SOURCE — auto-provisioned
+# =============================================================================
+# Grafana reads this file on startup and wires itself to Prometheus automatically.
+# Without this file you'd have to click through the UI every time you recreate
+# the Grafana container.
+#
+# This is "provisioning" — declaring config as code instead of clicking.
+# Same idea as Terraform for infrastructure or Kubernetes YAML for apps.
+# =============================================================================
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy       # Grafana's backend fetches data (not the browser directly)
+    url: http://prometheus:9090   # "prometheus" resolves via Docker Compose DNS
+    isDefault: true     # pre-select this datasource when creating new panels
+    editable: true      # allow editing in the UI (set false to lock it down)
+    jsonData:
+      timeInterval: "15s"   # match Prometheus scrape_interval so graphs align

@@ -1,0 +1,59 @@
+# =============================================================================
+# PLAYBOOK: setup.yml — configure a fresh EC2 instance
+# =============================================================================
+# Run this ONCE after "terraform apply" to turn a bare Amazon Linux 2023 server
+# into a Docker host ready to run the airline API.
+#
+# A playbook is a list of "plays". Each play targets a group of hosts and
+# runs a list of roles or tasks against them.
+#
+# Run:
+#   cd ansible/
+#   ansible-playbook playbooks/setup.yml
+#
+# Dry run (check mode — reports what WOULD change without doing it):
+#   ansible-playbook playbooks/setup.yml --check
+#
+# Verbose output (shows each task's SSH commands):
+#   ansible-playbook playbooks/setup.yml -v
+#   ansible-playbook playbooks/setup.yml -vvv   (very verbose — shows raw output)
+# =============================================================================
+
+---
+- name: Configure EC2 instance as a Docker host
+  hosts: webservers     # run against the [webservers] group in inventory/hosts.ini
+  gather_facts: true    # collect info about the remote host (OS, IPs, etc.)
+                        # available as ansible_* variables: ansible_os_family, ansible_hostname…
+
+  # "pre_tasks" run before roles.
+  pre_tasks:
+    - name: Update all system packages
+      ansible.builtin.package:
+        name: "*"
+        state: latest
+      become: true
+      # This is the only task where "latest" is intentional — security patches.
+      # For app packages, use "present" (a specific version) to avoid surprise upgrades.
+
+    - name: Print host information
+      ansible.builtin.debug:
+        msg: |
+          Setting up {{ inventory_hostname }}
+          OS: {{ ansible_distribution }} {{ ansible_distribution_version }}
+          IP: {{ ansible_default_ipv4.address }}
+
+  # Roles run in the order listed. The docker role must run before airline-api
+  # because airline-api assumes Docker is already installed.
+  roles:
+    - role: docker        # installs Docker, adds ec2-user to docker group
+
+  # "post_tasks" run after all roles complete.
+  post_tasks:
+    - name: Verify Docker is running
+      ansible.builtin.command: docker ps
+      changed_when: false
+      register: docker_ps
+
+    - name: Setup complete
+      ansible.builtin.debug:
+        msg: "Server {{ inventory_hostname }} is ready. Run deploy.yml to start the app."

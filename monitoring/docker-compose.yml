@@ -1,0 +1,88 @@
+# =============================================================================
+# MONITORING STACK — Prometheus + Grafana + Node Exporter
+# =============================================================================
+#
+# Run the full monitoring stack alongside the app:
+#   docker compose -f docker-compose.yml -f monitoring/docker-compose.yml up
+#
+# Or run only the monitoring stack (point it at a locally running app):
+#   docker compose -f monitoring/docker-compose.yml up
+#
+# URLs after startup:
+#   Prometheus  → http://localhost:9090
+#   Grafana     → http://localhost:3000  (admin / admin)
+#   App metrics → http://localhost:8080/actuator/prometheus
+# =============================================================================
+
+services:
+
+  # ── Prometheus ──────────────────────────────────────────────────────────────
+  # Scrapes metrics from targets on a schedule and stores them in a
+  # built-in time-series database (TSDB) on disk.
+  prometheus:
+    image: prom/prometheus:v2.51.0    # always pin a version in real usage
+    container_name: prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      # Mount our config files into the container.
+      # Prometheus reloads config automatically when you send SIGHUP:
+      #   docker kill --signal=SIGHUP prometheus
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      # Named volume for persistent storage — metrics survive container restarts.
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"   # keep 15 days of data
+      - "--web.enable-lifecycle"               # allow POST /-/reload to reload config
+    restart: unless-stopped
+
+  # ── Grafana ─────────────────────────────────────────────────────────────────
+  # Visualization layer. Reads from Prometheus and renders the dashboard JSON.
+  grafana:
+    image: grafana/grafana:10.4.0
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin      # change in prod; use a Secret
+      GF_USERS_ALLOW_SIGN_UP: "false"        # disable public sign-up
+    volumes:
+      # Provisioning folders: Grafana reads these on startup to auto-configure
+      # data sources and load dashboards — no clicking through the UI required.
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+      # Persist any dashboards/settings saved in the UI across restarts.
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+  # ── Node Exporter ───────────────────────────────────────────────────────────
+  # Exposes HOST machine metrics (CPU, RAM, disk, network) as Prometheus metrics.
+  # Runs as a container but reads the host's /proc and /sys filesystems.
+  # This gives you infrastructure-level visibility alongside app-level metrics.
+  node-exporter:
+    image: prom/node-exporter:v1.7.0
+    container_name: node-exporter
+    ports:
+      - "9100:9100"
+    volumes:
+      - /proc:/host/proc:ro       # host process info
+      - /sys:/host/sys:ro         # host kernel/hardware info
+      - /:/rootfs:ro              # host filesystem (for disk usage)
+    command:
+      - "--path.procfs=/host/proc"
+      - "--path.sysfs=/host/sys"
+      - "--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)"
+    restart: unless-stopped
+
+# ── Named volumes ──────────────────────────────────────────────────────────────
+# Data persists across "docker compose down" but not "docker compose down -v"
+volumes:
+  prometheus_data:
+  grafana_data:

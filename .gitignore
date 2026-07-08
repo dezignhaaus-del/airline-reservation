@@ -1,0 +1,35 @@
+# Maven build output
+target/
+*.class
+
+# JAR/WAR artifacts
+*.jar
+*.war
+*.nar
+*.ear
+
+# task-scheduler test dependency (download via /task-scheduler-deps)
+task-scheduler/lib/
+
+# IDE — IntelliJ (workspace.xml is machine-specific, handled by .idea/.gitignore)
+*.iws
+*.iml
+*.ipr
+
+# IDE — VS Code
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Terraform state (contains secrets — never commit)
+*.tfstate
+*.tfstate.backup
+.terraform/
+.terraform.lock.hcl
+
+# Environment / secrets
+*.env
+.env
+secrets/

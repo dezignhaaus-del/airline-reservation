@@ -1,0 +1,137 @@
+# =============================================================================
+# DEPLOYMENT — the heart of a Kubernetes app
+# =============================================================================
+# A Deployment tells Kubernetes:
+#   - which container image to run
+#   - how many copies (replicas) to keep alive
+#   - how to roll out updates without downtime
+#   - when to restart a pod (liveness) and when to send it traffic (readiness)
+#
+# Kubernetes objects:
+#   Pod        = one running instance of your container(s)
+#   ReplicaSet = keeps N identical Pods alive (managed by the Deployment)
+#   Deployment = manages the ReplicaSet + handles rolling updates
+#
+#   Deployment
+#     └─ ReplicaSet (current version)
+#          ├─ Pod 1  (airline-api container)
+#          ├─ Pod 2
+#          └─ Pod 3
+#
+# Apply:   kubectl apply -f deployment.yaml -n airline
+# Status:  kubectl rollout status deployment/airline-api -n airline
+# =============================================================================
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: airline-api
+  namespace: airline
+  labels:
+    app: airline-api
+spec:
+  # ── Replica count ──────────────────────────────────────────────────────────
+  replicas: 2   # run 2 pods: one can serve traffic while the other restarts
+                # The HorizontalPodAutoscaler (hpa.yaml) will override this at runtime
+
+  # ── Pod selector ───────────────────────────────────────────────────────────
+  # The Deployment uses this label selector to find "its" pods.
+  # Must match the labels in spec.template.metadata.labels below.
+  selector:
+    matchLabels:
+      app: airline-api
+
+  # ── Rolling update strategy ────────────────────────────────────────────────
+  # RollingUpdate = bring up new pods before tearing down old ones (zero downtime)
+  # Recreate      = kill all old pods first, then create new ones (has downtime, simpler)
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1         # at most 1 extra pod above the desired count during update
+      maxUnavailable: 0   # never take a pod down until a replacement is healthy
+                          # combined: during a deploy you briefly have 3 pods (2 old + 1 new)
+                          # once the new pod passes readiness, one old pod is removed
+  # ── Pod template ───────────────────────────────────────────────────────────
+  # Everything under "template" is the spec for each individual Pod.
+  template:
+    metadata:
+      labels:
+        app: airline-api   # must match spec.selector.matchLabels above
+
+    spec:
+      # ── Container definition ─────────────────────────────────────────────
+      containers:
+        - name: airline-api
+          # Replace with your actual ECR URI after pushing via the CD pipeline.
+          # The CD pipeline tags images with the git SHA — pin to a specific SHA in prod.
+          image: 123456789.dkr.ecr.us-east-1.amazonaws.com/airline-reservation:latest
+          imagePullPolicy: Always   # always pull — catches :latest updates
+                                    # use IfNotPresent for SHA-pinned images (faster)
+          ports:
+            - containerPort: 8080
+              name: http
+
+          # ── Environment variables from ConfigMap and Secret ──────────────
+          envFrom:
+            - configMapRef:
+                name: airline-config     # injects all keys from configmap.yaml
+            - secretRef:
+                name: airline-secrets    # injects all keys from secret.yaml
+
+          # ── Resource limits ──────────────────────────────────────────────
+          # requests = guaranteed minimum (used for scheduling — fits pod on a node)
+          # limits   = hard ceiling (pod is killed/throttled if it exceeds this)
+          # Always set both — without limits one runaway pod can starve the whole node.
+          resources:
+            requests:
+              cpu: "250m"      # 250 millicores = 0.25 CPU cores
+              memory: "256Mi"  # 256 mebibytes
+            limits:
+              cpu: "500m"      # 0.5 CPU cores max
+              memory: "512Mi"
+
+          # ── Liveness probe ────────────────────────────────────────────────
+          # Kubernetes calls this endpoint periodically.
+          # If it fails 3 times in a row → pod is restarted.
+          # Use it to detect deadlocks or infinite loops (the app is running but stuck).
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness   # Spring Boot Actuator endpoint
+              port: 8080
+            initialDelaySeconds: 30   # wait 30s before first check (Spring Boot startup time)
+            periodSeconds: 10
+            failureThreshold: 3
+
+          # ── Readiness probe ───────────────────────────────────────────────
+          # If this fails → pod is removed from the Service's load balancer.
+          # Traffic stops going to it, but the pod is NOT restarted.
+          # Use it to signal "I'm not ready to take traffic yet" (warming up caches, etc.)
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 5
+            failureThreshold: 3
+
+          # ── Startup probe ─────────────────────────────────────────────────
+          # Gives slow-starting containers extra time before liveness kicks in.
+          # Without this, liveness would restart a pod that's just taking a while to boot.
+          # Once startupProbe succeeds, liveness and readiness take over.
+          startupProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
+            failureThreshold: 12    # allow up to 12 × 5s = 60 seconds to start
+            periodSeconds: 5
+
+      # ── Image pull secret ─────────────────────────────────────────────────
+      # ECR is private — Kubernetes needs credentials to pull from it.
+      # Create this secret once:
+      #   kubectl create secret docker-registry ecr-credentials \
+      #     --docker-server=123456789.dkr.ecr.us-east-1.amazonaws.com \
+      #     --docker-username=AWS \
+      #     --docker-password=$(aws ecr get-login-password --region us-east-1) \
+      #     -n airline
+      imagePullSecrets:
+        - name: ecr-credentials

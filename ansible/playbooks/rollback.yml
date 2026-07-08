@@ -1,0 +1,42 @@
+# =============================================================================
+# PLAYBOOK: rollback.yml — revert to a previous image tag
+# =============================================================================
+# Redeploy a known-good image tag when the current version is broken.
+#
+# Usage:
+#   ansible-playbook playbooks/rollback.yml -e "image_tag=<previous-git-sha>"
+#
+# Find previous tags:
+#   git log --oneline -10           (find the SHA you want to roll back to)
+#   aws ecr list-images --repository-name airline-reservation  (images in ECR)
+# =============================================================================
+
+---
+- name: Rollback airline-reservation to a previous image
+  hosts: webservers
+  gather_facts: false
+
+  pre_tasks:
+    - name: Validate rollback tag
+      ansible.builtin.assert:
+        that:
+          - image_tag is defined
+          - image_tag != ""
+        fail_msg: "Specify the tag to roll back to: -e 'image_tag=<git-sha>'"
+
+    - name: Confirm rollback
+      ansible.builtin.pause:
+        prompt: |
+          WARNING: Rolling back to {{ image_tag }} on {{ inventory_hostname }}.
+          Press Enter to continue or Ctrl+C to abort.
+      # "pause" blocks and waits for user input.
+      # Remove this in automated pipelines by adding: --extra-vars "ansible_nobreak=true"
+      # or wrap in a when: condition checking an "auto_approve" variable.
+
+  roles:
+    - role: airline-api   # same role, different image_tag value
+
+  post_tasks:
+    - name: Rollback complete
+      ansible.builtin.debug:
+        msg: "Rolled back to {{ image_tag }} on {{ inventory_hostname }}"

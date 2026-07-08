@@ -1,0 +1,40 @@
+# =============================================================================
+# .dockerignore — tells Docker what NOT to copy into the build context
+# =============================================================================
+#
+# When you run "docker build .", Docker sends the entire current directory
+# (the "build context") to the Docker daemon before running the Dockerfile.
+# .dockerignore prevents large or sensitive files from being sent,
+# making builds faster and images smaller.
+#
+# Same syntax as .gitignore.
+# =============================================================================
+
+# Maven build output — the Dockerfile rebuilds this inside the container
+target/
+
+# IDE files — not needed inside the image
+.idea/
+*.iml
+.vscode/
+
+# Git history — not needed inside the image
+.git/
+.gitignore
+
+# Local environment files — never bake secrets into an image
+.env
+*.env
+
+# Docker files themselves
+Dockerfile
+docker-compose.yml
+.dockerignore
+
+# Documentation
+*.md
+infrastructure/
+
+# OS junk
+.DS_Store
+Thumbs.db

@@ -1,0 +1,153 @@
+# =============================================================================
+# CI PIPELINE — Continuous Integration
+# =============================================================================
+#
+# Runs on every push and every pull request.
+# Goal: catch broken builds and failing tests before they reach main.
+#
+# Stages:
+#   1. test    → unit tests (BookingServiceTest) + Cucumber integration tests
+#   2. build   → compile the fat JAR
+#   3. docker  → build the Docker image to prove the Dockerfile isn't broken
+#
+# Nothing is deployed here — that's CD's job (cd.yml).
+# =============================================================================
+
+name: CI
+
+# ── TRIGGERS ──────────────────────────────────────────────────────────────────
+on:
+  push:
+    branches:
+      - main
+      - "feature/**"   # any branch named feature/something
+  pull_request:
+    branches:
+      - main           # run CI on every PR targeting main
+
+# ── JOBS ──────────────────────────────────────────────────────────────────────
+# Jobs run in parallel by default. Use "needs:" to chain them sequentially.
+# Each job gets a fresh virtual machine (ubuntu-latest = Ubuntu 22.04).
+
+jobs:
+
+  # ── JOB 1: Test ─────────────────────────────────────────────────────────────
+  test:
+    name: Run Tests
+    runs-on: ubuntu-latest  # the GitHub-hosted runner OS
+
+    steps:
+      # Step 1: Check out the source code onto the runner VM.
+      # Without this, the runner has an empty workspace.
+      - name: Checkout code
+        uses: actions/checkout@v4
+        # "uses" references a reusable action from GitHub Marketplace.
+        # @v4 pins the version — never use @main in CI (it can change without notice).
+
+      # Step 2: Install Java.
+      # The runner doesn't have Java pre-configured for our version.
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"   # same distro as our Dockerfile
+
+      # Step 3: Cache Maven dependencies.
+      # Without caching, Maven downloads ~50 MB of jars on EVERY run.
+      # The cache key includes the pom.xml hash — if pom.xml changes, cache misses
+      # and re-downloads. If pom.xml is unchanged, the cache restores in ~5 seconds.
+      - name: Cache Maven packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            ${{ runner.os }}-maven-
+
+      # Step 4: Run unit tests (BookingServiceTest).
+      - name: Run unit tests
+        run: mvn test -Dtest="BookingServiceTest" -B
+        # -B = batch mode (no interactive prompts, cleaner output)
+
+      # Step 5: Run Cucumber integration tests.
+      - name: Run Cucumber tests
+        run: mvn test -Dtest="CucumberRunnerTest" -B
+
+      # Step 6: Upload the Cucumber HTML report as a build artifact.
+      # After the run you can download it from the Actions tab in GitHub.
+      - name: Upload test report
+        if: always()   # upload even if tests failed — you need the report most when things break
+        uses: actions/upload-artifact@v4
+        with:
+          name: cucumber-report
+          path: target/cucumber-reports/
+          retention-days: 7
+
+  # ── JOB 2: Build JAR ────────────────────────────────────────────────────────
+  build:
+    name: Build JAR
+    runs-on: ubuntu-latest
+    needs: test   # only runs if "test" job passed
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - name: Cache Maven packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            ${{ runner.os }}-maven-
+
+      - name: Build JAR (skip tests — already ran in job 1)
+        run: mvn package -DskipTests -B
+
+      # Upload the JAR so the Docker job and CD pipeline can download it
+      # without rebuilding from source.
+      - name: Upload JAR artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-jar
+          path: target/airline-reservation-*.jar
+          retention-days: 1   # only needed within this workflow run
+
+  # ── JOB 3: Docker Build ─────────────────────────────────────────────────────
+  docker:
+    name: Build Docker Image
+    runs-on: ubuntu-latest
+    needs: build   # only runs if "build" job passed
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Download the JAR built in job 2 instead of rebuilding it.
+      - name: Download JAR artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: app-jar
+          path: target/
+
+      # Set up Docker Buildx — the modern Docker build engine.
+      # Supports multi-platform builds (e.g. build arm64 images on x86 runners).
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Build the image. On CI we don't push yet — just verify the Dockerfile works.
+      # Pushing to a registry happens in cd.yml after merge to main.
+      - name: Build Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: false                          # build only, no push
+          tags: airline-reservation:ci-test
+          cache-from: type=gha                 # use GitHub Actions cache for Docker layers
+          cache-to: type=gha,mode=max          # save layers to cache after build

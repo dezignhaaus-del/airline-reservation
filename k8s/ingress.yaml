@@ -1,0 +1,58 @@
+# =============================================================================
+# INGRESS — HTTP routing from the public internet into the cluster
+# =============================================================================
+# An Ingress is an HTTP router that sits in front of your Services.
+# It handles host-based routing, path-based routing, and TLS termination
+# in one place — instead of creating one LoadBalancer per Service.
+#
+# WITHOUT Ingress:  internet → LoadBalancer(Service) → Pods
+# WITH Ingress:     internet → Ingress Controller → Ingress rules → Service → Pods
+#
+# The Ingress resource is just a set of routing rules.
+# An Ingress CONTROLLER (nginx, AWS ALB, Traefik) is the actual proxy that
+# reads those rules. You must install a controller separately.
+#
+# Install nginx ingress controller (one-time cluster setup):
+#   kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/cloud/deploy.yaml
+#
+# Apply:  kubectl apply -f ingress.yaml -n airline
+# =============================================================================
+
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: airline-api
+  namespace: airline
+  annotations:
+    # Annotations configure controller-specific behaviour (not part of the k8s spec).
+    # These are nginx-ingress annotations:
+    kubernetes.io/ingress.class: "nginx"
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    # Enforce HTTPS — redirect any HTTP request to HTTPS
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    # Rate limiting — 100 requests/second per IP (protects the in-memory store)
+    nginx.ingress.kubernetes.io/limit-rps: "100"
+
+spec:
+  # TLS termination — the Ingress decrypts HTTPS here and forwards plain HTTP to the Service.
+  # The certificate is stored in a Kubernetes Secret (type: kubernetes.io/tls).
+  # Use cert-manager to issue and auto-renew Let's Encrypt certificates:
+  #   kubectl apply -f https://github.com/cert-manager/cert-manager/releases/latest/download/cert-manager.yaml
+  tls:
+    - hosts:
+        - api.airline-example.com   # replace with your real domain
+      secretName: airline-tls       # cert-manager populates this Secret automatically
+
+  rules:
+    # Host-based routing: only match requests for this domain.
+    - host: api.airline-example.com
+      http:
+        paths:
+          # Route all traffic under /api/ to the airline-api Service.
+          - path: /api
+            pathType: Prefix   # Prefix matches /api, /api/flights, /api/bookings, etc.
+            backend:
+              service:
+                name: airline-api   # must match the Service name
+                port:
+                  number: 80        # must match the Service's port (not the pod's port)

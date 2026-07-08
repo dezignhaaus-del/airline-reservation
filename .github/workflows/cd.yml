@@ -1,0 +1,174 @@
+# =============================================================================
+# CD PIPELINE — Continuous Deployment
+# =============================================================================
+#
+# Runs only when a commit lands on main (i.e. a PR is merged).
+# Goal: build a production Docker image, push it to AWS ECR, and deploy to EC2.
+#
+# Stages:
+#   1. build-and-push  → compile JAR, build Docker image, push to AWS ECR
+#   2. deploy          → SSH into EC2, pull the new image, restart the container
+#
+# Prerequisites (set these in GitHub → Settings → Secrets and variables → Actions):
+#   AWS_ACCESS_KEY_ID       → IAM user with ECR push + EC2 describe permissions
+#   AWS_SECRET_ACCESS_KEY   → matching secret key
+#   EC2_HOST                → public IP of the EC2 instance (from Terraform output)
+#   EC2_SSH_KEY             → private key PEM contents (to SSH into the instance)
+#   AWS_ACCOUNT_ID          → your 12-digit AWS account number
+# =============================================================================
+
+name: CD
+
+on:
+  push:
+    branches:
+      - main   # ONLY deploy from main — never from feature branches
+
+# Prevent two CD runs from deploying simultaneously.
+# If a new push arrives while a deploy is running, the old run is cancelled.
+concurrency:
+  group: production
+  cancel-in-progress: true
+
+env:
+  # Define shared values once — reference with ${{ env.VAR }} anywhere in the file.
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: airline-reservation
+  IMAGE_TAG: ${{ github.sha }}   # use the git commit SHA as the image tag
+                                  # → every deploy is uniquely tagged, easy to roll back
+
+jobs:
+
+  # ── JOB 1: Build & Push ─────────────────────────────────────────────────────
+  build-and-push:
+    name: Build and Push to ECR
+    runs-on: ubuntu-latest
+
+    # "outputs" let the next job read values computed in this one.
+    outputs:
+      image-uri: ${{ steps.build.outputs.image-uri }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - name: Cache Maven packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            ${{ runner.os }}-maven-
+
+      - name: Build JAR
+        run: mvn package -DskipTests -B
+
+      # Configure the runner's AWS CLI with our IAM credentials.
+      # Secrets are masked in logs — GitHub replaces them with "***".
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Log the Docker client into ECR so we can push.
+      # This action returns the ECR registry URL as an output.
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Build and push in one step. The image is tagged with the git SHA
+      # AND "latest" so EC2 can always pull the most recent with :latest.
+      - name: Build and push Docker image
+        id: build
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}
+            ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Write the full image URI to the job's outputs so the deploy job can use it.
+      - run: |
+          echo "image-uri=${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}" >> $GITHUB_OUTPUT
+        id: set-output
+        # GITHUB_OUTPUT is a special file — anything written to it in "KEY=VALUE" format
+        # becomes available as ${{ steps.step-id.outputs.KEY }} in the same job.
+
+  # ── JOB 2: Deploy to EC2 ────────────────────────────────────────────────────
+  deploy:
+    name: Deploy to EC2
+    runs-on: ubuntu-latest
+    needs: build-and-push   # waits for the image to be pushed before trying to pull it
+
+    # "environment" links this job to a GitHub Environment (Settings → Environments).
+    # Environments can require manual approval before the job runs — useful for prod.
+    environment:
+      name: production
+      url: http://${{ secrets.EC2_HOST }}:8080/api/flights
+
+    steps:
+      - name: Deploy to EC2 via SSH
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ec2-user
+          key: ${{ secrets.EC2_SSH_KEY }}
+          # The "script" block runs on the EC2 INSTANCE, not on the GitHub runner.
+          # Everything below this point executes remotely.
+          script: |
+            # Authenticate EC2's Docker with ECR
+            aws ecr get-login-password --region ${{ env.AWS_REGION }} \
+              | docker login --username AWS --password-stdin \
+                ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
+
+            # Pull the exact image we just pushed (tagged by git SHA — no ambiguity)
+            IMAGE_URI="${{ needs.build-and-push.outputs.image-uri }}"
+            docker pull "$IMAGE_URI"
+
+            # Stop the currently running container (ignore error if nothing is running yet)
+            docker stop airline-api 2>/dev/null || true
+            docker rm   airline-api 2>/dev/null || true
+
+            # Start the new container
+            docker run -d \
+              --name airline-api \
+              --restart unless-stopped \
+              -p 8080:8080 \
+              "$IMAGE_URI"
+
+            # Wait for the app to start and verify it's healthy
+            echo "Waiting for app to start..."
+            for i in $(seq 1 12); do
+              if curl -sf http://localhost:8080/api/flights > /dev/null; then
+                echo "App is healthy!"
+                exit 0
+              fi
+              echo "Attempt $i/12 — waiting 5s..."
+              sleep 5
+            done
+
+            echo "ERROR: App failed to become healthy after 60 seconds"
+            docker logs airline-api
+            exit 1
+
+      # Post a deployment summary to the GitHub Actions summary page.
+      - name: Deployment summary
+        run: |
+          echo "## Deployment Complete" >> $GITHUB_STEP_SUMMARY
+          echo "- **Image tag**: \`${{ env.IMAGE_TAG }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **API URL**: http://${{ secrets.EC2_HOST }}:8080/api/flights" >> $GITHUB_STEP_SUMMARY
+          echo "- **Deployed at**: $(date -u)" >> $GITHUB_STEP_SUMMARY

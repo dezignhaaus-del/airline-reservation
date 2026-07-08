@@ -1,0 +1,66 @@
+# =============================================================================
+# HORIZONTAL POD AUTOSCALER (HPA)
+# =============================================================================
+# The HPA watches CPU (and optionally memory) usage across all pods in a
+# Deployment and automatically adjusts the replica count to match demand.
+#
+# Scale UP:   if average CPU > 70%, add pods (up to maxReplicas)
+# Scale DOWN: if average CPU < 70% for 5 minutes, remove pods (down to minReplicas)
+#
+# Prerequisite: the Metrics Server must be installed in the cluster.
+#   kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+#
+# Apply:   kubectl apply -f hpa.yaml -n airline
+# Watch:   kubectl get hpa -n airline -w
+# =============================================================================
+
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: airline-api
+  namespace: airline
+spec:
+  # Point the HPA at our Deployment.
+  scaleTargetRef:
+    apiVersion: apps/v2
+    kind: Deployment
+    name: airline-api
+
+  minReplicas: 2   # never scale below 2 — keeps the app available if one pod dies
+  maxReplicas: 10  # never scale above 10 — prevents runaway costs
+
+  metrics:
+    # CPU-based scaling: add pods when average CPU across all pods exceeds 70%.
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70   # percentage of the CPU *request* (not the node's total CPU)
+                                   # if requests.cpu = 250m, 70% = 175m average triggers scale-up
+
+    # Memory-based scaling: add pods when average memory exceeds 80%.
+    # Memory scaling is trickier — JVMs hold onto memory, so tune carefully.
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
+
+  behavior:
+    # How fast to scale UP (respond quickly to spikes)
+    scaleUp:
+      stabilizationWindowSeconds: 30   # wait 30s of sustained high load before scaling up
+      policies:
+        - type: Pods
+          value: 2                     # add at most 2 pods per scaling event
+          periodSeconds: 60
+
+    # How fast to scale DOWN (be conservative — avoid thrashing)
+    scaleDown:
+      stabilizationWindowSeconds: 300  # wait 5 minutes of sustained low load before scaling down
+      policies:
+        - type: Pods
+          value: 1                     # remove at most 1 pod per scaling event
+          periodSeconds: 60

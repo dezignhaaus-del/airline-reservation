@@ -1,0 +1,74 @@
+# =============================================================================
+# ROLE: airline-api — deploy and run the containerised application
+# =============================================================================
+# This role assumes the docker role has already run (Docker is installed).
+# It handles everything app-specific: ECR auth, image pull, container lifecycle.
+# =============================================================================
+
+---
+# ── Create app directory ───────────────────────────────────────────────────────
+- name: Create app directory
+  ansible.builtin.file:
+    path: "{{ app_dir }}"
+    state: directory      # "directory" = create if missing, leave alone if exists
+    owner: ec2-user
+    group: ec2-user
+    mode: "0755"
+  become: true
+
+# ── Render and copy docker-compose file ───────────────────────────────────────
+# "template" renders the .j2 file (substituting variables) and uploads it.
+# If the rendered content differs from what's on the server, the file is
+# updated and the task reports "changed". If identical, it reports "ok".
+- name: Copy docker-compose file
+  ansible.builtin.template:
+    src: docker-compose.j2            # relative to roles/airline-api/templates/
+    dest: "{{ app_dir }}/docker-compose.yml"
+    owner: ec2-user
+    group: ec2-user
+    mode: "0644"
+  notify: Restart airline-api         # if the compose file changed, restart the app
+
+# ── Authenticate Docker with ECR ──────────────────────────────────────────────
+# ECR tokens expire every 12 hours — always refresh before pulling.
+# "shell" runs a command through the shell (needed for pipes: |)
+# Use "command" when you don't need shell features — it's safer (no injection risk).
+- name: Authenticate Docker with ECR
+  ansible.builtin.shell: |
+    aws ecr get-login-password --region {{ aws_region }} \
+      | docker login --username AWS --password-stdin {{ ecr_registry }}
+  changed_when: false   # authentication isn't a state change — don't flag it as changed
+
+# ── Pull the Docker image ──────────────────────────────────────────────────────
+- name: Pull Docker image
+  community.docker.docker_image:
+    name: "{{ docker_image }}"
+    source: pull
+    force_source: true    # always pull even if the tag already exists locally
+                          # critical for mutable tags like :latest
+
+# ── Start / update the container ──────────────────────────────────────────────
+# docker_compose_v2 is idempotent: it compares the desired state (compose file)
+# against the running containers and only restarts if something changed.
+- name: Start airline-api with Docker Compose
+  community.docker.docker_compose_v2:
+    project_src: "{{ app_dir }}"   # directory containing docker-compose.yml
+    state: present                 # "present" = ensure running. "absent" = stop and remove.
+    pull: always                   # pull before starting (redundant with the step above but explicit)
+
+# ── Wait for the app to be healthy ────────────────────────────────────────────
+# "uri" is Ansible's HTTP task. It polls the health endpoint and fails
+# the play if the app doesn't become healthy within the timeout.
+- name: Wait for app to be healthy
+  ansible.builtin.uri:
+    url: "http://localhost:{{ app_port }}/api/flights"
+    status_code: 200
+  register: health_result
+  until: health_result.status == 200    # keep retrying until this is true
+  retries: 12                           # try up to 12 times
+  delay: 5                              # wait 5 seconds between retries (12 × 5s = 60s max)
+
+# ── Print confirmation ─────────────────────────────────────────────────────────
+- name: Deployment complete
+  ansible.builtin.debug:
+    msg: "airline-api is running at http://{{ ansible_host }}:{{ app_port }}/api/flights"

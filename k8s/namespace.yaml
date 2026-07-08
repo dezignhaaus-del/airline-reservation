@@ -1,0 +1,19 @@
+# =============================================================================
+# NAMESPACE
+# =============================================================================
+# A namespace is a virtual cluster inside a real cluster.
+# It isolates resources so dev, staging, and prod can live in the same cluster
+# without stepping on each other.
+#
+# Without a namespace everything goes into "default" — fine for learning,
+# messy for real teams.
+#
+# Apply:  kubectl apply -f namespace.yaml
+# =============================================================================
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: airline
+  labels:
+    app: airline-reservation

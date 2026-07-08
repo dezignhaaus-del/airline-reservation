@@ -1,0 +1,18 @@
+# =============================================================================
+# GRAFANA DASHBOARD PROVISIONING
+# =============================================================================
+# Tells Grafana where to find dashboard JSON files on disk.
+# Any .json file placed in the "path" folder below is loaded automatically.
+# =============================================================================
+
+apiVersion: 1
+
+providers:
+  - name: "Airline Dashboards"
+    orgId: 1
+    type: file
+    disableDeletion: false      # allow deleting dashboards in the UI
+    updateIntervalSeconds: 30   # reload from disk every 30 seconds
+    allowUiUpdates: true        # allow saving edits made in the UI back to disk
+    options:
+      path: /etc/grafana/dashboards   # mounted from monitoring/grafana/dashboards/

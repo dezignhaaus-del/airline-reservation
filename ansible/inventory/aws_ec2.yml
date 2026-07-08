@@ -1,0 +1,53 @@
+# =============================================================================
+# DYNAMIC INVENTORY — AWS EC2
+# =============================================================================
+# Instead of hardcoding IPs in hosts.ini, this plugin asks AWS which EC2
+# instances exist right now and builds the inventory automatically.
+#
+# Why this matters: Terraform creates instances with random IPs. Rather than
+# copy-pasting the IP into hosts.ini after every "terraform apply", the dynamic
+# inventory reads the Terraform tags and finds the right instances itself.
+#
+# Prerequisites:
+#   pip install boto3 botocore
+#   aws configure  (or set AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY env vars)
+#
+# Use it instead of hosts.ini:
+#   ansible-playbook -i inventory/aws_ec2.yml playbooks/deploy.yml
+#
+# Preview what it discovers:
+#   ansible-inventory -i inventory/aws_ec2.yml --list
+#   ansible-inventory -i inventory/aws_ec2.yml --graph
+# =============================================================================
+
+plugin: amazon.aws.aws_ec2
+
+# Which AWS regions to look in.
+regions:
+  - us-east-1
+
+# Only include instances that have these tags.
+# These match the tags set by Terraform in infrastructure/main.tf.
+filters:
+  tag:Project: airline-reservation
+  instance-state-name: running   # ignore stopped/terminated instances
+
+# How to connect to each instance.
+# "ip_address" uses the public IP. Use "private_ip_address" inside a VPC.
+hostnames:
+  - ip-address
+
+# Group instances by their AWS tags automatically.
+# An instance tagged Project=airline-reservation and Environment=prod ends up
+# in groups: tag_Project_airline_reservation AND tag_Environment_prod
+# Target a group: ansible-playbook -l tag_Environment_prod playbooks/deploy.yml
+keyed_groups:
+  - key: tags.Environment
+    prefix: env
+  - key: tags.Project
+    prefix: project
+
+# Variables added to every discovered host.
+compose:
+  ansible_user: "'ec2-user'"
+  ansible_ssh_private_key_file: "'~/.ssh/airline-reservation.pem'"

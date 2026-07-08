@@ -1,0 +1,157 @@
+{
+  "__comment": "Grafana dashboard for the Airline Reservation API. Import this file via Grafana UI (Dashboards → Import) or place it in the provisioning path so it loads automatically.",
+  "title": "Airline Reservation API",
+  "uid": "airline-api-overview",
+  "schemaVersion": 38,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "tags": ["airline", "spring-boot"],
+
+  "panels": [
+
+    {
+      "id": 1,
+      "title": "Request Rate (req/s)",
+      "description": "Total HTTP requests per second across all endpoints. A sudden drop usually means the app is down or routing is broken.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [{
+        "expr": "sum(rate(http_server_requests_seconds_count{job='airline-api'}[1m])) by (uri, method)",
+        "legendFormat": "{{method}} {{uri}}"
+      }],
+      "fieldConfig": {
+        "defaults": { "unit": "reqps", "custom": { "lineWidth": 2 } }
+      }
+    },
+
+    {
+      "id": 2,
+      "title": "Error Rate (%)",
+      "description": "Percentage of requests returning 5xx. Alert threshold is 5% (see alerts.yml). Anything above 1% deserves attention.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [{
+        "expr": "100 * sum(rate(http_server_requests_seconds_count{job='airline-api', status=~'5..'}[1m])) / sum(rate(http_server_requests_seconds_count{job='airline-api'}[1m]))",
+        "legendFormat": "5xx error rate"
+      }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "steps": [
+              { "color": "green", "value": 0 },
+              { "color": "yellow", "value": 1 },
+              { "color": "red", "value": 5 }
+            ]
+          }
+        }
+      }
+    },
+
+    {
+      "id": 3,
+      "title": "Response Time Percentiles",
+      "description": "p50=median, p95=95th percentile, p99=99th percentile. p99 > 2s triggers the SlowResponses alert. Focus on p99 — it's what your slowest users experience.",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(http_server_requests_seconds_bucket{job='airline-api'}[5m])) by (le))",
+          "legendFormat": "p50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket{job='airline-api'}[5m])) by (le))",
+          "legendFormat": "p95"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(http_server_requests_seconds_bucket{job='airline-api'}[5m])) by (le))",
+          "legendFormat": "p99"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+
+    {
+      "id": 4,
+      "title": "JVM Heap Usage",
+      "description": "Used vs max heap. Above 85% triggers the HighMemoryUsage alert. A sawtooth pattern is normal (GC collecting). A flat line near the top means GC can't keep up.",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "jvm_memory_used_bytes{job='airline-api', area='heap'}",
+          "legendFormat": "heap used"
+        },
+        {
+          "expr": "jvm_memory_max_bytes{job='airline-api', area='heap'}",
+          "legendFormat": "heap max"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes" } }
+    },
+
+    {
+      "id": 5,
+      "title": "Active Bookings Created (last 24h)",
+      "description": "Business metric: total successful POST /api/bookings in the last 24 hours. Zero for more than an hour triggers the NoBookingsCreated alert.",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 16, "w": 6, "h": 4 },
+      "targets": [{
+        "expr": "increase(http_server_requests_seconds_count{job='airline-api', uri='/api/bookings', method='POST', status='201'}[24h])",
+        "legendFormat": "bookings"
+      }],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+
+    {
+      "id": 6,
+      "title": "JVM Threads",
+      "description": "Number of live JVM threads. A spike here (>200) can indicate a thread leak or connection pool exhaustion.",
+      "type": "stat",
+      "gridPos": { "x": 6, "y": 16, "w": 6, "h": 4 },
+      "targets": [{
+        "expr": "jvm_threads_live_threads{job='airline-api'}",
+        "legendFormat": "threads"
+      }],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+
+    {
+      "id": 7,
+      "title": "Uptime",
+      "description": "How long the app has been running. Resets to 0 on restart — a sudden drop here means the pod was restarted.",
+      "type": "stat",
+      "gridPos": { "x": 12, "y": 16, "w": 6, "h": 4 },
+      "targets": [{
+        "expr": "process_uptime_seconds{job='airline-api'}",
+        "legendFormat": "uptime"
+      }],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+
+    {
+      "id": 8,
+      "title": "CPU Usage",
+      "description": "JVM process CPU. Near 100% = CPU-bound (needs more cores or faster code). Near 0% with slow responses = I/O-bound (threads are waiting, not computing).",
+      "type": "stat",
+      "gridPos": { "x": 18, "y": 16, "w": 6, "h": 4 },
+      "targets": [{
+        "expr": "process_cpu_usage{job='airline-api'} * 100",
+        "legendFormat": "cpu %"
+      }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "steps": [
+              { "color": "green", "value": 0 },
+              { "color": "yellow", "value": 70 },
+              { "color": "red", "value": 90 }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

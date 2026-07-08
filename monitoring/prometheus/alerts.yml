@@ -1,0 +1,103 @@
+# =============================================================================
+# PROMETHEUS ALERT RULES
+# =============================================================================
+# An alert rule = a PromQL expression + a threshold + a duration.
+# When the expression is true for longer than "for:", the alert FIRES.
+# Prometheus sends fired alerts to Alertmanager, which routes them to
+# Slack, PagerDuty, email, etc.
+#
+# PromQL (Prometheus Query Language) basics:
+#   metric_name                             → current value
+#   metric_name[5m]                         → values over the last 5 minutes
+#   rate(counter_name[5m])                  → per-second rate of increase
+#   histogram_quantile(0.99, le_metric[5m]) → 99th percentile latency
+#   metric{label="value"}                   → filter by label
+# =============================================================================
+
+groups:
+  - name: airline-api-alerts
+    rules:
+
+      # ── Alert 1: App is down ───────────────────────────────────────────────
+      # "up" is a built-in metric Prometheus sets to 1 when the scrape succeeds
+      # and 0 when it fails (target unreachable, connection refused, timeout).
+      - alert: ApiDown
+        expr: up{job="airline-api"} == 0
+        for: 1m       # must be down for 1 full minute before alerting (avoids flapping)
+        labels:
+          severity: critical    # used by Alertmanager to route to the right channel
+        annotations:
+          summary: "Airline API is down"
+          description: "The /actuator/prometheus endpoint has been unreachable for 1 minute. Pod may have crashed or failed its liveness probe."
+          runbook: "Check: kubectl logs -l app=airline-api -n airline --tail=50"
+
+      # ── Alert 2: High error rate ───────────────────────────────────────────
+      # http_server_requests_seconds_count is a counter that Spring Boot increments
+      # per request. We filter by status="5xx" and compute the rate over 5 minutes,
+      # then divide by the total request rate to get an error percentage.
+      - alert: HighErrorRate
+        expr: |
+          (
+            rate(http_server_requests_seconds_count{job="airline-api", status=~"5.."}[5m])
+            /
+            rate(http_server_requests_seconds_count{job="airline-api"}[5m])
+          ) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High 5xx error rate on Airline API"
+          description: "More than 5% of requests are returning 5xx errors over the last 5 minutes. Current rate: {{ $value | humanizePercentage }}"
+
+      # ── Alert 3: Slow responses ────────────────────────────────────────────
+      # Spring Boot exports histogram metrics for request duration.
+      # histogram_quantile(0.99, ...) computes the 99th percentile (p99) latency.
+      # If p99 > 2 seconds, 1 in 100 users is waiting over 2 seconds.
+      - alert: SlowResponses
+        expr: |
+          histogram_quantile(
+            0.99,
+            rate(http_server_requests_seconds_bucket{job="airline-api"}[5m])
+          ) > 2.0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Airline API p99 latency is high"
+          description: "99th percentile response time has exceeded 2 seconds for 5 minutes. Current p99: {{ $value | humanizeDuration }}"
+
+      # ── Alert 4: High memory usage ────────────────────────────────────────
+      # JVM heap usage — from the micrometer JVM metrics.
+      # If the heap is over 85% full, GC pressure is high and OOM is approaching.
+      - alert: HighMemoryUsage
+        expr: |
+          (
+            jvm_memory_used_bytes{job="airline-api", area="heap"}
+            /
+            jvm_memory_max_bytes{job="airline-api", area="heap"}
+          ) > 0.85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Airline API JVM heap usage is high"
+          description: "JVM heap is over 85% full. Risk of OutOfMemoryError. Current: {{ $value | humanizePercentage }}"
+
+      # ── Alert 5: No bookings for an hour (business metric) ────────────────
+      # You're not limited to infrastructure metrics — alert on business KPIs too.
+      # This fires if zero new bookings have been created in an hour.
+      # Could mean the booking endpoint is broken or the payment processor is down.
+      - alert: NoBookingsCreated
+        expr: |
+          increase(http_server_requests_seconds_count{
+            job="airline-api",
+            uri="/api/bookings",
+            method="POST",
+            status="201"
+          }[1h]) == 0
+        for: 0m    # fire immediately — no grace period for a business-critical metric
+        labels:
+          severity: warning
+        annotations:
+          summary: "No bookings created in the last hour"
+          description: "Zero successful POST /api/bookings responses in 60 minutes. The booking flow may be broken."

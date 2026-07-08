@@ -1,0 +1,81 @@
+# =============================================================================
+# DOCKER COMPOSE — run the whole stack with one command
+# =============================================================================
+#
+# docker-compose.yml defines a multi-container application.
+# For this app there's only one service right now (the API), but compose still
+# adds value: named volumes, environment variable management, and a single
+# command to start/stop everything.
+#
+# Commands:
+#   docker compose up --build      → build image then start all services
+#   docker compose up -d           → start in background (detached)
+#   docker compose logs -f api     → stream logs from the api service
+#   docker compose down            → stop and remove containers
+#   docker compose down -v         → also delete named volumes
+# =============================================================================
+
+services:
+
+  # ── The Spring Boot API ────────────────────────────────────────────────────
+  api:
+    build:
+      context: .          # look for Dockerfile in the current directory
+      dockerfile: Dockerfile
+    container_name: airline-api
+    ports:
+      - "8080:8080"       # host_port:container_port
+                          # left side  = port on YOUR machine
+                          # right side = port inside the container (must match EXPOSE)
+    environment:
+      # Override Spring Boot properties at runtime without rebuilding the image.
+      # Spring Boot maps SPRING_PROFILES_ACTIVE → spring.profiles.active
+      SPRING_PROFILES_ACTIVE: docker
+      # If you add a JWT secret later:
+      # JWT_SECRET: change-me-in-prod
+    healthcheck:
+      # Docker will poll this command every 10s.
+      # The container is marked "healthy" once it passes, "unhealthy" after 3 failures.
+      # Other services can use "depends_on: api: condition: service_healthy".
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8080/api/flights"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s   # give Spring Boot time to start before the first check
+    restart: unless-stopped
+    # Restart policy options:
+    #   no              → never restart (default)
+    #   always          → always restart, even on clean exit
+    #   on-failure      → only restart on non-zero exit code
+    #   unless-stopped  → always restart unless you manually "docker compose stop"
+
+  # ── Example: add a database when you're ready ─────────────────────────────
+  # Uncomment this block if you swap the HashMap repositories for a real DB.
+  #
+  # db:
+  #   image: postgres:16-alpine       # use an official image — no Dockerfile needed
+  #   container_name: airline-db
+  #   environment:
+  #     POSTGRES_DB: airline
+  #     POSTGRES_USER: airline
+  #     POSTGRES_PASSWORD: secret     # use Docker secrets or .env file in prod
+  #   ports:
+  #     - "5432:5432"                 # expose to host for tools like DBeaver
+  #   volumes:
+  #     - db_data:/var/lib/postgresql/data   # named volume = data survives container restarts
+  #   healthcheck:
+  #     test: ["CMD", "pg_isready", "-U", "airline"]
+  #     interval: 5s
+  #     retries: 5
+  #
+  # Then update the api service:
+  #   depends_on:
+  #     db:
+  #       condition: service_healthy    # wait for DB to be ready before starting API
+  #   environment:
+  #     SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/airline
+  #     # "db" resolves to the db container's IP — compose sets up DNS between services
+
+# Named volumes persist data across "docker compose down" (but not "docker compose down -v").
+# volumes:
+#   db_data:

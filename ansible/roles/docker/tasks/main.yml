@@ -1,0 +1,72 @@
+# =============================================================================
+# ROLE: docker — install and configure Docker on Amazon Linux 2023
+# =============================================================================
+# A role is a reusable unit of automation. This role can be applied to any
+# server in any project — it knows nothing about the airline app.
+#
+# Role structure (Ansible loads these automatically by convention):
+#   tasks/main.yml     ← the steps to run  (this file)
+#   handlers/main.yml  ← steps triggered by "notify:" (restart docker, etc.)
+#   vars/main.yml      ← role-scoped variables
+#   defaults/main.yml  ← overridable defaults
+#   templates/         ← Jinja2 template files (.j2)
+#   files/             ← static files to copy
+# =============================================================================
+
+---
+# The three dashes mark the start of a YAML document — required in Ansible files.
+
+# ── Install Docker ─────────────────────────────────────────────────────────────
+- name: Install Docker
+  # "ansible.builtin.package" is idempotent — it does nothing if Docker is
+  # already installed. Every Ansible task should be idempotent: running it
+  # twice must produce the same result as running it once.
+  ansible.builtin.package:
+    name: docker
+    state: present   # "present" = install if missing. "absent" = uninstall. "latest" = upgrade.
+  become: true       # "become: true" = run as root (sudo). Required for package installs.
+
+# ── Start and enable Docker ────────────────────────────────────────────────────
+- name: Start and enable Docker service
+  ansible.builtin.systemd:
+    name: docker
+    state: started    # ensure the service is running right now
+    enabled: true     # ensure it starts automatically on server reboot
+  become: true
+
+# ── Add ec2-user to the docker group ──────────────────────────────────────────
+# Without this, every docker command needs sudo.
+- name: Add ec2-user to docker group
+  ansible.builtin.user:
+    name: ec2-user
+    groups: docker
+    append: true    # append to existing groups, don't replace them
+  become: true
+  notify: Reset SSH connection   # tell Ansible to re-connect so the group change takes effect
+
+# ── Install Docker Compose plugin ─────────────────────────────────────────────
+- name: Install Docker Compose plugin
+  ansible.builtin.package:
+    name: docker-compose-plugin   # installs "docker compose" (v2, as a plugin)
+    state: present
+  become: true
+
+# ── Install AWS CLI ───────────────────────────────────────────────────────────
+# Needed so the server can authenticate with ECR to pull private images.
+- name: Install AWS CLI
+  ansible.builtin.package:
+    name: awscli2
+    state: present
+  become: true
+
+# ── Verify Docker works ────────────────────────────────────────────────────────
+# "command" runs a shell command. The result is registered into a variable
+# so we can print it in the next task.
+- name: Verify Docker installation
+  ansible.builtin.command: docker --version
+  register: docker_version_output   # capture stdout/stderr/return code
+  changed_when: false               # this task never "changes" the system — don't count it
+
+- name: Print Docker version
+  ansible.builtin.debug:
+    msg: "Docker installed: {{ docker_version_output.stdout }}"

@@ -1,0 +1,34 @@
+# =============================================================================
+# GROUP VARS — variables that apply to ALL hosts
+# =============================================================================
+# Ansible automatically loads variables from group_vars/<group-name>.yml.
+# "all" is the built-in group that contains every host, so this file
+# applies everywhere.
+#
+# Override these per-environment by creating:
+#   group_vars/staging.yml  ← applies to the [staging] group only
+#   group_vars/webservers.yml
+#
+# Variable precedence (highest wins):
+#   extra vars (-e flag)  >  task vars  >  role vars  >  group_vars  >  defaults
+# =============================================================================
+
+# ── Application ───────────────────────────────────────────────────────────────
+app_name: airline-reservation
+app_port: 8080
+app_container_name: airline-api
+
+# ── AWS ECR ───────────────────────────────────────────────────────────────────
+# The registry to pull the Docker image from.
+# Replace with your actual account ID and region.
+aws_region: us-east-1
+aws_account_id: "123456789012"       # your 12-digit AWS account ID
+ecr_registry: "{{ aws_account_id }}.dkr.ecr.{{ aws_region }}.amazonaws.com"
+ecr_repository: airline-reservation
+# image_tag is passed in at deploy time:
+#   ansible-playbook playbooks/deploy.yml -e "image_tag=abc1234"
+image_tag: latest
+
+# ── Java / JVM ────────────────────────────────────────────────────────────────
+java_version: "java-21-amazon-corretto"
+java_opts: "-Xms128m -Xmx256m"

@@ -1,0 +1,48 @@
+# =============================================================================
+# PLAYBOOK: deploy.yml — deploy a new version of the airline API
+# =============================================================================
+# Run this every time you want to deploy a new Docker image.
+# The CI/CD pipeline (cd.yml) calls this instead of SSHing in manually.
+#
+# Pass the image tag (git SHA) at runtime with -e:
+#   ansible-playbook playbooks/deploy.yml -e "image_tag=abc1234"
+#
+# Deploy to staging only:
+#   ansible-playbook playbooks/deploy.yml -l staging -e "image_tag=abc1234"
+#
+# Dry run:
+#   ansible-playbook playbooks/deploy.yml --check -e "image_tag=abc1234"
+# =============================================================================
+
+---
+- name: Deploy airline-reservation API
+  hosts: webservers
+  gather_facts: false   # skip fact gathering — not needed here, saves ~2 seconds per host
+
+  # "serial" controls how many hosts are updated at a time.
+  # serial: 1  → update one server at a time (rolling deploy, zero downtime with a load balancer)
+  # serial: "50%"  → update half the fleet at once
+  # Omit for single-server setups like this one.
+  # serial: 1
+
+  pre_tasks:
+    - name: Validate image_tag is provided
+      ansible.builtin.assert:
+        that:
+          - image_tag is defined
+          - image_tag != ""
+          - image_tag != "latest"   # force explicit SHA tags in production
+        fail_msg: "Pass a specific image tag: -e 'image_tag=<git-sha>'"
+        success_msg: "Deploying image tag: {{ image_tag }}"
+      # Remove the "image_tag != 'latest'" check if you want to allow :latest in dev.
+
+  roles:
+    - role: airline-api   # pulls image, renders compose file, starts container, health-checks
+
+  post_tasks:
+    - name: Record deployment
+      ansible.builtin.debug:
+        msg: |
+          ✓ Deployed {{ ecr_repository }}:{{ image_tag }}
+            to {{ inventory_hostname }}
+            at {{ ansible_date_time.iso8601 | default('unknown time') }}
